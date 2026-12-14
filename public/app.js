@@ -1,0 +1,110 @@
+const $ = id => document.getElementById(id);
+let me=null, departments=[], users=[], tasks=[];
+async function api(path, options={}) {
+  const res=await fetch(`/api/${path}`,{credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},...options});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(data.error||`Request failed (${res.status})`);
+  return data;
+}
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const admin=()=>me&&["super_admin","admin"].includes(me.role);
+function showPage(name){
+  ["dashboard","tasks","followups","departments","users","reports","notifications"].forEach(p=>$(p+"Page").classList.toggle("hidden",p!==name));
+  $("pageTitle").textContent=name[0].toUpperCase()+name.slice(1);
+  document.querySelectorAll("nav [data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===name));
+  const fn={dashboard:loadTasks,tasks:loadTasks,followups:loadFollowups,departments:loadDepartments,users:loadUsers,reports:loadReports,notifications:loadNotifications}[name];
+  fn?.();
+}
+document.querySelectorAll("nav [data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
+$("loginBtn").onclick=login; $("logoutBtn").onclick=logout;
+$("newTaskBtn").onclick=()=>taskModal();
+$("closeModal").onclick=()=>$("modal").classList.add("hidden");
+$("addDeptBtn").onclick=departmentModal; $("addUserBtn").onclick=userModal;
+async function login(){
+  $("loginMsg").textContent="Signing in…";
+  try{await api("login",{method:"POST",body:JSON.stringify({email:$("email").value,password:$("password").value})});await start();}
+  catch(e){$("loginMsg").textContent=e.message;}
+}
+async function logout(){await api("logout",{method:"POST",body:"{}"});location.reload();}
+async function start(){
+  const r=await api("me");me=r.user;
+  $("login").classList.add("hidden");$("app").classList.remove("hidden");
+  $("userLabel").textContent=`${me.full_name_en} · ${me.role}`;
+  if(!admin()){ $("addDeptBtn").classList.add("hidden");$("addUserBtn").classList.add("hidden"); }
+  await Promise.all([loadDepartments(),loadUsers().catch(()=>{}),loadTasks()]);
+}
+async function loadDepartments(){
+  const r=await api("departments");departments=r.departments||[];
+  $("departmentRows").innerHTML=departments.map(d=>`<p>${esc(d.name_en)} <span class="muted urdu">${esc(d.name_ur||"")}</span></p>`).join("")||"No departments yet.";
+}
+async function loadUsers(){
+  try{const r=await api("users");users=r.users||[];}catch{users=[];}
+  $("userRows").innerHTML=users.map(u=>`<tr><td>${esc(u.employee_code)}</td><td>${esc(u.full_name_en)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${esc(departments.find(d=>d.id===u.department_id)?.name_en||"—")}</td></tr>`).join("")||`<tr><td colspan="5">No users / Access restricted</td></tr>`;
+}
+async function loadTasks(){
+  try{
+    const r=await api("tasks");tasks=r.tasks||[];
+    const rows=tasks.map(t=>`<tr><td>${esc(t.task_code)}</td><td>${esc(t.title_en)}<div class="muted urdu">${esc(t.title_ur||"")}</div></td><td>${esc(t.department_name)}</td><td>${esc(t.assignee_name||"—")}</td><td>${esc(t.deadline||"—")}</td><td><span class="pill">${esc(t.status)}</span></td></tr>`).join("");
+    $("recentRows").innerHTML=rows||`<tr><td colspan="6">No tasks yet.</td></tr>`;
+    $("taskRows").innerHTML=tasks.map(t=>`<tr><td>${esc(t.task_code)}</td><td>${esc(t.title_en)}</td><td>${esc(t.assignee_name||"—")}</td><td>${esc(t.deadline||"—")}</td><td>${t.progress}%</td><td>${esc(t.status)}</td><td><button class="btn light" data-update="${t.id}">Update</button></td></tr>`).join("")||`<tr><td colspan="7">No tasks yet.</td></tr>`;
+    document.querySelectorAll("[data-update]").forEach(b=>b.onclick=()=>updateTask(b.dataset.update));
+    $("total").textContent=tasks.length;$("progress").textContent=tasks.filter(t=>t.status==="in_progress").length;
+    $("pending").textContent=tasks.filter(t=>t.status==="pending").length;
+    $("overdue").textContent=tasks.filter(t=>t.deadline&&new Date(t.deadline+"T23:59:59")<new Date()&&!["approved","cancelled"].includes(t.status)).length;
+  }catch(e){$("recentRows").innerHTML=`<tr><td colspan="6">${esc(e.message)}</td></tr>`;}
+}
+function openModal(title,html,submit){
+  $("modalTitle").textContent=title;$("modalContent").innerHTML=html;$("modalMsg").textContent="";
+  $("modal").classList.remove("hidden");$("modalSubmit")?.addEventListener("click",submit);
+}
+function taskModal(){
+  const deptOpts=departments.map(d=>`<option value="${d.id}">${esc(d.name_en)}</option>`).join("");
+  const userOpts=users.map(u=>`<option value="${u.id}">${esc(u.full_name_en)} (${esc(u.role)})</option>`).join("");
+  openModal("Create Task / نیا کام",`
+  <div class="grid">
+   <div class="field full"><label>Task title (English)</label><input id="fTitle" required></div>
+   <div class="field full"><label>کام کا عنوان (اردو)</label><input id="fTitleUr" class="urdu"></div>
+   <div class="field full"><label>Description / تفصیل</label><textarea id="fDesc" rows="3"></textarea></div>
+   <div class="field"><label>Department</label><select id="fDept">${deptOpts}</select></div>
+   <div class="field"><label>Assign to</label><select id="fAssignee"><option value="">Unassigned</option>${userOpts}</select></div>
+   <div class="field"><label>Deadline</label><input id="fDeadline" type="date"></div>
+   <div class="field"><label>Priority</label><select id="fPriority"><option>normal</option><option>low</option><option>high</option><option>urgent</option></select></div>
+   <div class="field"><label>Approval by</label><select id="fApproval"><option>supervisor</option><option>department_head</option><option>admin</option></select></div>
+   <div class="field"><label>Next follow-up</label><input id="fFollow" type="datetime-local"></div>
+  </div><br><button class="btn" id="modalSubmit">Save Task</button>`,
+  async()=>{try{
+    await api("tasks",{method:"POST",body:JSON.stringify({title_en:$("fTitle").value,title_ur:$("fTitleUr").value,description:$("fDesc").value,department_id:$("fDept").value,assigned_to:$("fAssignee").value||null,deadline:$("fDeadline").value||null,priority:$("fPriority").value,approval_role:$("fApproval").value,next_followup_at:$("fFollow").value?new Date($("fFollow").value).toISOString():null})});
+    $("modal").classList.add("hidden");await loadTasks();
+  }catch(e){$("modalMsg").textContent=e.message;}});
+}
+function updateTask(id){
+  const t=tasks.find(x=>x.id===id);if(!t)return;
+  openModal("Update Task / پیش رفت",`<div class="field"><label>Status</label><select id="uStatus">${["pending","in_progress","submitted","changes_requested","approved","rejected","on_hold","cancelled"].map(s=>`<option ${s===t.status?"selected":""}>${s}</option>`).join("")}</select></div><br><div class="field"><label>Progress: <span id="pval">${t.progress}</span>%</label><input id="uProgress" type="range" min="0" max="100" value="${t.progress}"></div><br><div class="field"><label>Remarks</label><textarea id="uRemarks"></textarea></div><br><button class="btn" id="modalSubmit">Save Update</button>`,
+  async()=>{try{await api("task",{method:"PATCH",body:JSON.stringify({id,status:$("uStatus").value,progress:Number($("uProgress").value),remarks:$("uRemarks").value})});$("modal").classList.add("hidden");await loadTasks();}catch(e){$("modalMsg").textContent=e.message;}});
+  $("uProgress").oninput=()=> $("pval").textContent=$("uProgress").value;
+}
+async function loadFollowups(){
+  const r=await api("followups");$("followupRows").innerHTML=(r.followups||[]).map(f=>`<tr><td>${esc(f.task_code)} · ${esc(f.title_en)}</td><td>${esc(f.responsible_user_id)}</td><td>${esc(new Date(f.followup_at).toLocaleString())}</td><td>${esc(f.outcome||"Pending")}</td></tr>`).join("")||`<tr><td colspan="4">No follow-ups.</td></tr>`;
+}
+function departmentModal(){
+  openModal("Add Department",`<div class="field"><label>Name English</label><input id="dName"></div><br><div class="field"><label>نام اردو</label><input id="dUr" class="urdu"></div><br><button class="btn" id="modalSubmit">Save</button>`,
+  async()=>{try{await api("departments",{method:"POST",body:JSON.stringify({name_en:$("dName").value,name_ur:$("dUr").value})});$("modal").classList.add("hidden");await loadDepartments();}catch(e){$("modalMsg").textContent=e.message;}});
+}
+function userModal(){
+  const opts=departments.map(d=>`<option value="${d.id}">${esc(d.name_en)}</option>`).join("");
+  openModal("Add User",`<div class="grid">
+  <div class="field"><label>Employee Code</label><input id="eCode"></div><div class="field"><label>Full Name</label><input id="eName"></div>
+  <div class="field"><label>اردو نام</label><input id="eUr" class="urdu"></div><div class="field"><label>Email</label><input id="eEmail" type="email"></div>
+  <div class="field"><label>Phone</label><input id="ePhone"></div><div class="field"><label>Temporary Password</label><input id="ePass" type="password"></div>
+  <div class="field"><label>Role</label><select id="eRole"><option>member</option><option>supervisor</option><option>department_head</option><option>admin</option></select></div>
+  <div class="field"><label>Department</label><select id="eDept">${opts}</select></div>
+  </div><br><button class="btn" id="modalSubmit">Create User</button>`,
+  async()=>{try{await api("users",{method:"POST",body:JSON.stringify({employee_code:$("eCode").value,full_name_en:$("eName").value,full_name_ur:$("eUr").value,email:$("eEmail").value,phone:$("ePhone").value,password:$("ePass").value,role:$("eRole").value,department_id:$("eDept").value})});$("modal").classList.add("hidden");await loadUsers();}catch(e){$("modalMsg").textContent=e.message;}});
+}
+async function loadReports(){
+  const r=await api("reports");$("reportRows").innerHTML=(r.reports||[]).map(x=>`<tr><td>${esc(x.name_en)}</td><td>${x.total}</td><td>${x.completed}</td><td>${x.overdue}</td><td>${x.avg_progress}%</td></tr>`).join("")||`<tr><td colspan="5">No report data.</td></tr>`;
+}
+async function loadNotifications(){
+  const r=await api("notifications");$("notificationRows").innerHTML=(r.notifications||[]).map(n=>`<div class="panel"><b>${esc(n.title_en)}</b><p>${esc(n.body_en)}</p><small>${esc(n.status)} · ${esc(new Date(n.created_at).toLocaleString())}</small></div>`).join("")||"No notifications.";
+}
+(async()=>{try{await start();}catch{} })();
