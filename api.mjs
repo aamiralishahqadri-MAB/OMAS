@@ -1,0 +1,232 @@
+import pg from "pg";
+import { getConnectionString } from "@netlify/database";
+import {
+  randomBytes, createHash, scryptSync, timingSafeEqual
+} from "node:crypto";
+
+const { Pool } = pg;
+let pool;
+function db() {
+  if (!pool) pool = new Pool({ connectionString: getConnectionString(), max: 3, ssl: { rejectUnauthorized: false } });
+  return pool;
+}
+const hash = (v) => createHash("sha256").update(v).digest("hex");
+const passHash = (password, salt = randomBytes(16).toString("hex")) =>
+  `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
+const passOK = (password, stored) => {
+  const [salt, key] = (stored || "").split(":");
+  if (!salt || !key) return false;
+  const a = scryptSync(password, salt, 64), b = Buffer.from(key, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+const cookie = (token, maxAge) =>
+  `omas_session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+const parseCookie = (h = "") => Object.fromEntries(h.split(";").map(x => x.trim().split(/=(.*)/s).slice(0,2))).omas_session;
+const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
+  status, headers: { "content-type":"application/json; charset=utf-8", "cache-control":"no-store", ...headers }
+});
+const body = async (req) => { try { return await req.json(); } catch { return {}; } };
+const isAdmin = u => ["super_admin","admin"].includes(u.role);
+const canSeeTask = (u,t) => isAdmin(u) || t.created_by===u.id || t.assigned_to===u.id || t.supervisor_id===u.id || (u.department_id && t.department_id===u.department_id);
+async function getUser(req) {
+  const token = parseCookie(req.headers.get("cookie") || "");
+  if (!token) return null;
+  const { rows } = await db().query(
+    `select u.id,u.employee_code,u.full_name_en,u.full_name_ur,u.email,u.phone,u.role,u.department_id,u.reports_to,u.preferred_language
+     from sessions s join users u on u.id=s.user_id
+     where s.token_hash=$1 and s.expires_at>now() and u.is_active=true`,
+    [hash(token)]
+  );
+  return rows[0] || null;
+}
+async function audit(user, action, table, id, details={}) {
+  await db().query(`insert into audit_logs(actor_id,action,table_name,record_id,details) values($1,$2,$3,$4,$5)`,
+    [user?.id || null, action, table, id || null, JSON.stringify(details)]);
+}
+async function handler(req) {
+  const url = new URL(req.url);
+  const action = url.pathname.split("/").filter(Boolean).pop();
+  const method = req.method;
+  if (method === "OPTIONS") return new Response(null,{status:204,headers:{ "access-control-allow-origin":"*", "access-control-allow-headers":"content-type", "access-control-allow-methods":"GET,POST,PATCH,DELETE" }});
+  const client = db();
+
+  if (action === "health") return json({ok:true,app:"OMAS"});
+  if (action === "bootstrap" && method === "POST") {
+    const b = await body(req);
+    if (!process.env.OMAS_BOOTSTRAP_SECRET || b.secret !== process.env.OMAS_BOOTSTRAP_SECRET)
+      return json({error:"Invalid bootstrap secret"},401);
+    const { rows: existing } = await client.query("select count(*)::int as n from users");
+    if (existing[0].n) return json({error:"Bootstrap is already completed"},409);
+    if (!b.email || !b.password || !b.employee_code || !b.full_name_en) return json({error:"Missing required fields"},400);
+    const r = await client.query(
+      `insert into users(employee_code,full_name_en,full_name_ur,email,phone,password_hash,role)
+       values($1,$2,$3,$4,$5,$6,'super_admin') returning id,employee_code,full_name_en,email,role`,
+      [b.employee_code,b.full_name_en,b.full_name_ur||null,b.email.toLowerCase(),b.phone||null,passHash(b.password)]
+    );
+    return json({user:r.rows[0]},201);
+  }
+
+  if (action === "login" && method === "POST") {
+    const b = await body(req);
+    const { rows } = await client.query("select * from users where lower(email)=lower($1) and is_active=true",[b.email||""]);
+    if (!rows[0] || !passOK(b.password||"",rows[0].password_hash)) return json({error:"Email or password is incorrect"},401);
+    const token = randomBytes(32).toString("base64url");
+    await client.query("insert into sessions(user_id,token_hash,expires_at) values($1,$2,now()+interval '7 days')",[rows[0].id,hash(token)]);
+    await audit(rows[0],"login","sessions",null);
+    const {password_hash,...safe}=rows[0];
+    return json({user:safe},200,{ "set-cookie":cookie(token,604800) });
+  }
+
+  if (action === "logout" && method === "POST") {
+    const token=parseCookie(req.headers.get("cookie")||"");
+    if(token) await client.query("delete from sessions where token_hash=$1",[hash(token)]);
+    return json({ok:true},200,{ "set-cookie":cookie("",0) });
+  }
+
+  const user = await getUser(req);
+  if (!user) return json({error:"Authentication required"},401);
+
+  if (action === "me" && method === "GET") return json({user});
+  if (action === "departments" && method === "GET") {
+    const q = isAdmin(user)
+      ? client.query("select id,name_en,name_ur,parent_id,head_user_id from departments where is_active=true order by name_en")
+      : client.query("select id,name_en,name_ur,parent_id,head_user_id from departments where is_active=true and (id=$1 or parent_id=$1) order by name_en",[user.department_id]);
+    return json({departments:(await q).rows});
+  }
+  if (action === "departments" && method === "POST") {
+    if (!isAdmin(user)) return json({error:"Admin permission required"},403);
+    const b=await body(req);
+    const r=await client.query("insert into departments(name_en,name_ur,parent_id) values($1,$2,$3) returning *",[b.name_en,b.name_ur||null,b.parent_id||null]);
+    await audit(user,"create","departments",r.rows[0].id);
+    return json({department:r.rows[0]},201);
+  }
+  if (action === "users" && method === "GET") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
+    const params=[]; let sql="select id,employee_code,full_name_en,full_name_ur,email,phone,role,department_id,reports_to,is_active from users";
+    if (!isAdmin(user)) { params.push(user.department_id); sql+=" where department_id=$1"; }
+    sql+=" order by full_name_en";
+    return json({users:(await client.query(sql,params)).rows});
+  }
+  if (action === "users" && method === "POST") {
+    if (!isAdmin(user)) return json({error:"Admin permission required"},403);
+    const b=await body(req);
+    if (!b.email || !b.password || !b.employee_code || !b.full_name_en || !b.department_id)
+      return json({error:"Name, employee code, email, password and department are required"},400);
+    if (!["admin","department_head","supervisor","member"].includes(b.role)) return json({error:"Invalid role"},400);
+    const r=await client.query(
+      `insert into users(employee_code,full_name_en,full_name_ur,email,phone,password_hash,role,department_id,reports_to)
+       values($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       returning id,employee_code,full_name_en,email,role,department_id`,
+      [b.employee_code,b.full_name_en,b.full_name_ur||null,b.email.toLowerCase(),b.phone||null,passHash(b.password),b.role,b.department_id,b.reports_to||null]
+    );
+    await audit(user,"create","users",r.rows[0].id);
+    return json({user:r.rows[0]},201);
+  }
+
+  if (action === "tasks" && method === "GET") {
+    const params=[]; let where="";
+    if (!isAdmin(user)) {
+      params.push(user.id,user.id,user.id,user.department_id);
+      where="where (t.created_by=$1 or t.assigned_to=$2 or t.supervisor_id=$3 or t.department_id=$4)";
+    }
+    const {rows}=await client.query(
+      `select t.*,d.name_en as department_name,a.full_name_en as assignee_name,c.full_name_en as creator_name
+       from tasks t join departments d on d.id=t.department_id
+       left join users a on a.id=t.assigned_to left join users c on c.id=t.created_by
+       ${where} order by t.created_at desc limit 300`,params);
+    return json({tasks:rows});
+  }
+  if (action === "tasks" && method === "POST") {
+    const b=await body(req);
+    if (!b.title_en || !b.department_id) return json({error:"Task title and department are required"},400);
+    if (!isAdmin(user) && b.department_id!==user.department_id) return json({error:"You can create tasks only in your department"},403);
+    const r=await client.query(
+      `insert into tasks(title_en,title_ur,description,department_id,created_by,assigned_to,supervisor_id,approval_role,priority,deadline,next_followup_at)
+       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *`,
+      [b.title_en,b.title_ur||null,b.description||null,b.department_id,user.id,b.assigned_to||null,b.supervisor_id||null,b.approval_role||"supervisor",b.priority||"normal",b.deadline||null,b.next_followup_at||null]
+    );
+    await client.query("insert into task_updates(task_id,updated_by,status,progress,remarks) values($1,$2,'pending',0,'Task created')",[r.rows[0].id,user.id]);
+    if (b.assigned_to) await client.query(
+      `insert into notifications(user_id,task_id,title_en,title_ur,body_en,body_ur,channel)
+       values($1,$2,'New task assigned','نیا کام تفویض ہوا',$3,$4,'inapp')`,
+      [b.assigned_to,r.rows[0].id,b.title_en,"آپ کو ایک نیا کام تفویض کیا گیا ہے۔"]);
+    await audit(user,"create","tasks",r.rows[0].id,{task_code:r.rows[0].task_code});
+    return json({task:r.rows[0]},201);
+  }
+  if (action === "task" && method === "PATCH") {
+    const b=await body(req);
+    const {rows}=await client.query("select * from tasks where id=$1",[b.id]);
+    const t=rows[0]; if(!t) return json({error:"Task not found"},404);
+    if(!canSeeTask(user,t)) return json({error:"Permission denied"},403);
+    const canManage=isAdmin(user)||t.created_by===user.id||t.supervisor_id===user.id||
+      (user.role==="department_head" && user.department_id===t.department_id);
+    const status=b.status||t.status, progress=b.progress ?? t.progress;
+    if(["approved","rejected","changes_requested"].includes(status)) {
+      const { rows: deptRows } = await client.query("select head_user_id from departments where id=$1",[t.department_id]);
+      const isAssignedSupervisor = t.approval_role==="supervisor" && t.supervisor_id===user.id;
+      const isDeptHead = t.approval_role==="department_head" && deptRows[0]?.head_user_id===user.id;
+      const isAdminApprover = t.approval_role==="admin" && isAdmin(user);
+      if(!(isAssignedSupervisor || isDeptHead || isAdminApprover))
+        return json({error:"Only the configured approver can approve or reject this task"},403);
+    }
+    if(!canManage && !(t.assigned_to===user.id && ["in_progress","submitted","on_hold"].includes(status)))
+      return json({error:"You cannot change this task"},403);
+    await client.query(
+      `update tasks set status=$1,progress=$2,deadline=coalesce($3,deadline),next_followup_at=$4,
+       completed_at=case when $1='approved' then now() else completed_at end where id=$5`,
+      [status,progress,b.deadline||null,b.next_followup_at||null,t.id]);
+    await client.query("insert into task_updates(task_id,updated_by,status,progress,remarks) values($1,$2,$3,$4,$5)",
+      [t.id,user.id,status,progress,b.remarks||null]);
+    if(status==="submitted") {
+      const approverRole=b.approval_role||t.approval_role;
+      await client.query("insert into task_approvals(task_id,requested_by,approver_id,approver_role) values($1,$2,$3,$4)",
+        [t.id,user.id,t.supervisor_id,approverRole]);
+    }
+    await audit(user,"update","tasks",t.id,{status,progress});
+    return json({ok:true});
+  }
+  if (action === "followups" && method === "GET") {
+    const params=[]; let where="";
+    if(!isAdmin(user)){params.push(user.id,user.id,user.department_id);where="where (f.responsible_user_id=$1 or f.created_by=$2 or t.department_id=$3)";}
+    const {rows}=await client.query(
+      `select f.*,t.task_code,t.title_en,t.title_ur from followups f join tasks t on t.id=f.task_id ${where}
+       order by f.followup_at desc limit 250`,params);
+    return json({followups:rows});
+  }
+  if (action === "followups" && method === "POST") {
+    const b=await body(req);
+    const {rows}=await client.query("select * from tasks where id=$1",[b.task_id]);
+    if(!rows[0]||!canSeeTask(user,rows[0])) return json({error:"Task not found or permission denied"},404);
+    const r=await client.query(
+      "insert into followups(task_id,responsible_user_id,followup_at,created_by,next_followup_at) values($1,$2,$3,$4,$5) returning *",
+      [b.task_id,b.responsible_user_id||rows[0].assigned_to||user.id,b.followup_at,user.id,b.next_followup_at||null]);
+    return json({followup:r.rows[0]},201);
+  }
+  if (action === "reports" && method === "GET") {
+    const params=[];let where="";
+    if(!isAdmin(user)){params.push(user.department_id);where="where department_id=$1";}
+    const {rows}=await client.query(
+      `select d.id,d.name_en,count(t.id)::int as total,
+       count(t.id) filter(where t.status='approved')::int as completed,
+       count(t.id) filter(where t.deadline<current_date and t.status not in ('approved','cancelled'))::int as overdue,
+       coalesce(round(avg(t.progress)),0)::int as avg_progress
+       from departments d left join tasks t on t.department_id=d.id
+       ${where} group by d.id,d.name_en order by d.name_en`,params);
+    return json({reports:rows});
+  }
+  if (action === "notifications" && method === "GET") {
+    const {rows}=await client.query("select * from notifications where user_id=$1 order by created_at desc limit 100",[user.id]);
+    return json({notifications:rows});
+  }
+  if (action === "notification-read" && method === "POST") {
+    const b=await body(req);
+    await client.query("update notifications set status='read',read_at=now() where id=$1 and user_id=$2",[b.id,user.id]);
+    return json({ok:true});
+  }
+  return json({error:"Route not found"},404);
+}
+
+export default async (req) => {
+  try { return await handler(req); }
+  catch (e) { console.error("OMAS API error",e); return json({error:"Server error. Check Netlify function logs."},500); }
+};
