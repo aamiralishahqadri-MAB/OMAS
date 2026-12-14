@@ -1,0 +1,17 @@
+{
+  "name": "omas-netlify",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "netlify dev",
+    "build": "echo 'Static OMAS frontend ready'"
+  },
+  "dependencies": {
+    "@netlify/database": "latest",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "netlify-cli": "^23.0.0"
+  }
+}
