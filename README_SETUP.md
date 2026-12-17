@@ -65,3 +65,4 @@ Netlify Database Free tier scheduled backup retention currently 3 days (on-sched
 - Roles اور department-scope checks API میں ہیں۔ Production rollout سے پہلے ہر role کے لیے الگ test accounts بنائیں اور authorization tests کریں۔
 - یہ MVP starter ہے، مکمل audited enterprise release نہیں۔ Approval decision UI، multi-level department tree inheritance، full CSV/PDF exports، file attachments، WhatsApp delivery، detailed daily/weekly/monthly scorecards، password reset, MFA, rate limiting اور full backup automation اگلے مرحلے میں شامل ہونے چاہئیں۔
 - Public launch سے پہلے security review، HTTPS، strong passwords، access tests اور backup restore test لازمی ہیں۔
+<!-- Netlify deployment refresh -->
