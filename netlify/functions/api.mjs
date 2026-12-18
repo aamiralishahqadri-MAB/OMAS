@@ -215,9 +215,9 @@ async function handler(req) {
       where="where (t.created_by=$1 or t.assigned_to=$2 or t.supervisor_id=$3 or t.department_id=$4)";
     }
     const {rows}=await client.query(
-      `select t.*,d.name_en as department_name,a.full_name_en as assignee_name,c.full_name_en as creator_name
+      `select t.*,d.name_en as department_name,coalesce(a.full_name_en,ac.full_name) as assignee_name,c.full_name_en as creator_name
        from tasks t join departments d on d.id=t.department_id
-       left join users a on a.id=t.assigned_to left join users c on c.id=t.created_by
+       left join users a on a.id=t.assigned_to left join contact_directory ac on ac.id=t.assigned_contact_id left join users c on c.id=t.created_by
        ${where} order by t.created_at desc limit 300`,params);
     return json({tasks:rows});
   }
