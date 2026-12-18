@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ur" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101b35"><title>OMAS | Office Management System</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{font-family:Inter,"Noto Nastaliq Urdu",sans-serif;color:#172033;background:#f3f6fb}*{box-sizing:border-box}body{margin:0}.shell{display:flex;min-height:100vh}.side{width:245px;background:#101b35;color:white;padding:24px 16px}.brand{font-size:25px;font-weight:800;margin:8px 12px 28px}.brand small{display:block;font-size:12px;color:#aab7d1;font-weight:400}.nav button{display:block;width:100%;text-align:right;border:0;background:transparent;color:#dce5f5;padding:13px 15px;border-radius:10px;font:inherit;cursor:pointer}.nav button.active,.nav button:hover{background:#263858;color:white}.main{flex:1;min-width:0}.top{background:white;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 1px 8px #13213b0c}.content{padding:24px;max-width:1200px;margin:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}.card{background:white;border:1px solid #e5eaf2;border-radius:15px;padding:18px;margin-bottom:16px}.muted{color:#738099;font-size:13px}.num{font-size:28px;font-weight:700;margin-top:8px}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.btn{background:#4f46e5;color:white;border:0;border-radius:9px;padding:10px 16px;font:inherit;cursor:pointer}.btn.secondary{background:#e9edff;color:#3730a3}.field{width:100%;padding:12px;border:1px solid #d9e0eb;border-radius:9px;font:inherit;margin:6px 0 12px}.form{max-width:470px;margin:7vh auto;padding:26px}.hidden{display:none}table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:11px;border-bottom:1px solid #edf0f5;font-size:14px}.pill{background:#edf2ff;color:#3730a3;border-radius:20px;padding:4px 9px;font-size:12px}.notice{padding:10px;background:#fff4d6;border-radius:9px;margin:12px 0;color:#745500}.error{color:#b42318}.success{color:#067647}@media(max-width:720px){.shell{display:block}.side{width:100%;padding:12px}.brand{margin:4px 8px 10px}.nav{display:flex;overflow:auto;gap:4px}.nav button{white-space:nowrap;width:auto;padding:9px 12px}.content{padding:14px}.top{padding:12px 15px}}
+</style></head>
+<body>
+<div id="login" class="card form">
+<h1>OMAS <span class="pill">نظامِ انتظامِ دفتر</span></h1><p class="muted">Office Management & Accountability System</p>
+<div id="loginMsg"></div>
+<label>ملازم کوڈ / Employee ID</label><input id="emp" class="field" autocomplete="username">
+<label>پاس ورڈ</label><input id="pass" type="password" class="field" autocomplete="current-password">
+<button class="btn" onclick="login()">لاگ اِن کریں</button>
+<div id="bootstrap" class="hidden"><hr><h3>ابتدائی Super Admin بنائیں</h3><p class="muted">یہ فارم صرف پہلی مرتبہ دستیاب ہوگا۔</p>
+<input id="bkey" class="field" placeholder="One-time Bootstrap Key"><input id="bemp" class="field" placeholder="Employee Code"><input id="bname" class="field" placeholder="نام"><input id="bemail" class="field" placeholder="Email"><input id="bpass" type="password" class="field" placeholder="نیا پاس ورڈ (کم از کم 12 حروف)"><button class="btn" onclick="bootstrapAdmin()">Super Admin بنائیں</button></div>
+</div>
+<div id="app" class="shell hidden">
+<aside class="side"><div class="brand">OMAS <small>Office Management System</small></div><nav class="nav">
+<button class="active" data-page="home" onclick="showPage('home',this)">ڈیش بورڈ</button><button data-page="tasks" onclick="showPage('tasks',this)">ٹاسک مینجمنٹ</button><button data-page="followups" onclick="showPage('followups',this)">فالو اَپ</button><button data-page="contacts" onclick="showPage('contacts',this)">رابطہ ڈائریکٹری</button><button data-page="users" onclick="showPage('users',this)">صارفین</button></nav></aside>
+<main class="main"><header class="top"><strong id="welcome">OMAS ڈیش بورڈ</strong><button class="btn secondary" onclick="logout()">لاگ آؤٹ</button></header><section class="content" id="view"></section></main>
+</div>
+<script src="/app.js"></script></body></html>
