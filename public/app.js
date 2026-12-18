@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-let me=null, departments=[], users=[], tasks=[], contacts=[];
+let me=null, departments=[], users=[], tasks=[], contacts=[], meetings=[], meetingActions=[];
 async function api(path, options={}) {
   const res=await fetch(`/api/${path}`,{credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},...options});
   const data=await res.json().catch(()=>({}));
@@ -9,17 +9,17 @@ async function api(path, options={}) {
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const admin=()=>me&&["super_admin","admin"].includes(me.role);
 function showPage(name){
-  ["dashboard","tasks","followups","contacts","departments","users","reports","notifications"].forEach(p=>$(p+"Page").classList.toggle("hidden",p!==name));
+  ["dashboard","tasks","followups","contacts","meetings","departments","users","reports","notifications"].forEach(p=>$(p+"Page").classList.toggle("hidden",p!==name));
   $("pageTitle").textContent=name[0].toUpperCase()+name.slice(1);
   document.querySelectorAll("nav [data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===name));
-  const fn={dashboard:loadTasks,tasks:loadTasks,followups:loadFollowups,departments:loadDepartments,contacts:loadContacts,users:loadUsers,reports:loadReports,notifications:loadNotifications}[name];
+  const fn={dashboard:loadTasks,tasks:loadTasks,followups:loadFollowups,departments:loadDepartments,contacts:loadContacts,meetings:loadMeetings,users:loadUsers,reports:loadReports,notifications:loadNotifications}[name];
   fn?.();
 }
 document.querySelectorAll("nav [data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 $("loginBtn").onclick=login; $("logoutBtn").onclick=logout;
 $("newTaskBtn").onclick=()=>taskModal();
 $("closeModal").onclick=()=>$("modal").classList.add("hidden");
-$("addDeptBtn").onclick=departmentModal; $("addUserBtn").onclick=userModal; $("addContactBtn").onclick=()=>contactModal();
+$("addDeptBtn").onclick=departmentModal; $("addUserBtn").onclick=userModal; $("addContactBtn").onclick=()=>contactModal(); $("addMeetingBtn").onclick=meetingModal;
 $("contactSearch").addEventListener("input",renderContacts);
 async function login(){
   $("loginMsg").textContent="Signing in…";
@@ -33,7 +33,7 @@ async function start(){
   $("userLabel").textContent=`${me.full_name_en} · ${me.role}`;
   if(!admin()){ $("addDeptBtn").classList.add("hidden");$("addUserBtn").classList.add("hidden");$("addContactBtn").classList.add("hidden"); }
   if(!admin() && !["department_head","supervisor"].includes(me.role)) document.querySelector('nav [data-page="contacts"]').classList.add("hidden");
-  await Promise.all([loadDepartments(),loadUsers().catch(()=>{}),loadTasks(),loadContacts().catch(()=>{})]);
+  await Promise.all([loadDepartments(),loadUsers().catch(()=>{}),loadTasks(),loadContacts().catch(()=>{}),loadMeetings().catch(()=>{})]);
 }
 async function loadDepartments(){
   const r=await api("departments");departments=r.departments||[];
@@ -126,6 +126,32 @@ function updateTask(id){
   async()=>{try{await api("task",{method:"PATCH",body:JSON.stringify({id,status:$("uStatus").value,progress:Number($("uProgress").value),remarks:$("uRemarks").value})});$("modal").classList.add("hidden");await loadTasks();}catch(e){$("modalMsg").textContent=e.message;}});
   $("uProgress").oninput=()=> $("pval").textContent=$("uProgress").value;
 }
+
+async function loadMeetings(){
+ const [m,a]=await Promise.all([api("meetings"),api("meeting-actions")]);meetings=m.meetings||[];meetingActions=a.actions||[];renderMeetings();
+}
+function renderMeetings(){
+ $("meetingRows").innerHTML=meetings.map(m=>`<tr><td>${esc(m.title)}</td><td>${esc(m.meeting_date?new Date(m.meeting_date).toLocaleString():"—")}</td><td>${esc(m.department_name||"—")}</td><td>${esc(m.status)}</td><td><button class="btn light" data-meeting-action="${esc(m.id)}">Add decision / فیصلہ درج کریں</button></td></tr>`).join("")||`<tr><td colspan="5">No meetings yet.</td></tr>`;
+ document.querySelectorAll("[data-meeting-action]").forEach(b=>b.onclick=()=>meetingActionModal(b.dataset.meetingAction));
+ $("meetingActionRows").innerHTML=meetingActions.map(a=>`<tr><td>${esc(a.meeting_title)}</td><td>${esc(a.task_title)}</td><td>${esc(a.responsible_name||"—")}</td><td>${esc(a.contact_name||"—")}</td><td>${esc(a.deadline||"—")}</td><td>${esc(a.review_status)}</td><td>${a.review_status==="pending"&&admin()?`<button class="btn light" data-action-approve="${esc(a.id)}">Approve & create task</button> <button class="btn danger" data-action-reject="${esc(a.id)}">Reject</button>`:"—"}</td></tr>`).join("")||`<tr><td colspan="7">No decisions awaiting review.</td></tr>`;
+ document.querySelectorAll("[data-action-approve]").forEach(b=>b.onclick=()=>reviewMeetingAction(b.dataset.actionApprove,"approved"));
+ document.querySelectorAll("[data-action-reject]").forEach(b=>b.onclick=()=>reviewMeetingAction(b.dataset.actionReject,"rejected"));
+}
+function meetingModal(){
+ const opts=departments.map(d=>`<option value="${esc(d.id)}">${esc(d.name_en)}</option>`).join("");
+ openModal("New Meeting / نئی میٹنگ",`<div class="grid"><div class="field full"><label>Meeting title / عنوان *</label><input id="mTitle"></div><div class="field"><label>Date & time / تاریخ</label><input id="mDate" type="datetime-local"></div><div class="field"><label>Department / شعبہ</label><select id="mDept"><option value="">Select department</option>${opts}</select></div><div class="field full"><label>Venue / مقام</label><input id="mVenue"></div><div class="field full"><label>Minutes / کارروائی یا خلاصہ</label><textarea id="mMinutes" rows="5"></textarea></div></div><p class="notice">فی الحال میٹنگ کا متن دستی طور پر درج کریں۔ PDF اپلوڈ اور OCR محفوظ فائل اسٹوریج منتخب کرنے کے بعد اگلے مرحلے میں شامل ہوں گے۔</p><br><button class="btn" id="modalSubmit">Save Meeting</button>`,
+ async()=>{try{await api("meetings",{method:"POST",body:JSON.stringify({title:$("mTitle").value,meeting_date:$("mDate").value?new Date($("mDate").value).toISOString():null,department_id:$("mDept").value||null,venue:$("mVenue").value,minutes:$("mMinutes").value})});$("modal").classList.add("hidden");await loadMeetings();}catch(e){$("modalMsg").textContent=e.message;}});
+}
+function meetingActionModal(meetingId){
+ const opts=contacts.filter(c=>c.is_active).map(c=>`<option value="${esc(c.id)}">${esc(c.full_name)} — ${esc(c.designation||"")}</option>`).join("");
+ openModal("Meeting Decision / فیصلہ یا ذمہ داری",`<div class="grid"><div class="field full"><label>Decision / کام کی تفصیل *</label><textarea id="maTitle" rows="3"></textarea></div><div class="field"><label>Responsible person / ذمہ دار فرد</label><input id="maResponsible"></div><div class="field"><label>Contact Directory match / رابطہ منتخب کریں</label><select id="maContact"><option value="">Not linked</option>${opts}</select></div><div class="field"><label>Deadline / آخری تاریخ</label><input id="maDeadline" type="date"></div></div><p class="notice">یہ فیصلہ پہلے Pending رہے گا۔ منظوری کے بعد ہی ٹاسک بنایا جائے گا۔</p><br><button class="btn" id="modalSubmit">Save for review</button>`,
+ async()=>{try{await api("meeting-actions",{method:"POST",body:JSON.stringify({meeting_id:meetingId,task_title:$("maTitle").value,responsible_name:$("maResponsible").value,contact_id:$("maContact").value||null,deadline:$("maDeadline").value||null})});$("modal").classList.add("hidden");await loadMeetings();}catch(e){$("modalMsg").textContent=e.message;}});
+}
+async function reviewMeetingAction(id,status){
+ if(status==="approved"&&!confirm("منظوری کے بعد اس فیصلے کا نیا ٹاسک بن جائے گا۔ کیا آپ منظوری دیتے ہیں؟"))return;
+ try{await api("meeting-action",{method:"PATCH",body:JSON.stringify({id,status})});await loadMeetings();await loadTasks();}catch(e){alert(e.message);}
+}
+
 async function loadFollowups(){
   const r=await api("followups");$("followupRows").innerHTML=(r.followups||[]).map(f=>`<tr><td>${esc(f.task_code)} · ${esc(f.title_en)}</td><td>${esc(f.responsible_user_id)}</td><td>${esc(new Date(f.followup_at).toLocaleString())}</td><td>${esc(f.outcome||"Pending")}</td></tr>`).join("")||`<tr><td colspan="4">No follow-ups.</td></tr>`;
 }
