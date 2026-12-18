@@ -20,6 +20,7 @@ $("loginBtn").onclick=login; $("logoutBtn").onclick=logout;
 $("newTaskBtn").onclick=()=>taskModal();
 $("closeModal").onclick=()=>$("modal").classList.add("hidden");
 $("addDeptBtn").onclick=departmentModal; $("addUserBtn").onclick=userModal; $("addContactBtn").onclick=()=>contactModal();
+$("contactSearch").addEventListener("input",renderContacts);
 async function login(){
   $("loginMsg").textContent="Signing in…";
   try{await api("login",{method:"POST",body:JSON.stringify({email:$("email").value,password:$("password").value})});await start();}
