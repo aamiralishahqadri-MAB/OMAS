@@ -1,7 +1,8 @@
 import pg from "pg";
+import { getStore } from "@netlify/blobs";
 import { getConnectionString } from "@netlify/database";
 import {
-  randomBytes, createHash, scryptSync, timingSafeEqual
+  randomBytes, randomUUID, createHash, scryptSync, timingSafeEqual
 } from "node:crypto";
 
 const { Pool } = pg;
@@ -167,6 +168,48 @@ async function handler(req) {
 
 
   // Meeting register and reviewed action items. PDF/OCR waits for a configured file store.
+
+  // Authenticated PDF upload/download. The function is the access-control gate for private Blobs.
+  if (action === "meeting-documents" && method === "GET") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
+    const params=[];let where="";
+    if(!isAdmin(user)){params.push(user.department_id);where="where m.department_id=$1";}
+    const {rows}=await client.query(`select md.id,md.meeting_id,md.file_name,md.file_size_bytes,md.processing_status,md.created_at,m.title as meeting_title from meeting_documents md join meetings m on m.id=md.meeting_id ${where} order by md.created_at desc limit 300`,params);
+    return json({documents:rows});
+  }
+  if (action === "meeting-document-upload" && method === "POST") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
+    const form=await req.formData();const file=form.get("file");const meetingId=String(form.get("meeting_id")||"");
+    if(!file || typeof file.arrayBuffer!=="function" || !meetingId) return json({error:"Meeting and PDF file are required"},400);
+    if(file.size<8 || file.size>4*1024*1024) return json({error:"PDF must be smaller than 4 MB"},413);
+    const {rows:mr}=await client.query("select id,department_id from meetings where id=$1",[meetingId]);const meeting=mr[0];
+    if(!meeting || (!isAdmin(user)&&meeting.department_id!==user.department_id)) return json({error:"Meeting not found or permission denied"},404);
+    const buffer=Buffer.from(await file.arrayBuffer());
+    if(buffer.subarray(0,5).toString("ascii")!=="%PDF-") return json({error:"The selected file is not a valid PDF"},400);
+    const id=randomUUID(),key=`meeting-documents/${id}.pdf`;
+    const store=getStore({name:"omas-meeting-documents",consistency:"strong"});
+    await store.set(key,buffer,{metadata:{meeting_id:meetingId,document_id:id,uploaded_by:user.id}});
+    try {
+      await client.query("insert into meeting_documents(id,meeting_id,file_name,storage_path,mime_type,file_size_bytes,processing_status,uploaded_by) values($1,$2,$3,$4,'application/pdf',$5,'pending',$6)",
+        [id,meetingId,String(file.name||"meeting.pdf").replace(/[\\/\\\\\r\n]/g,"_").slice(0,180),key,file.size,user.id]);
+    } catch(e) { await store.delete(key); throw e; }
+    await audit(user,"upload","meeting_documents",id,{meeting_id:meetingId,file_size_bytes:file.size});
+    return json({ok:true,document:{id,meeting_id:meetingId,file_name:file.name||"meeting.pdf",file_size_bytes:file.size,processing_status:"pending"}},201);
+  }
+  if (action === "meeting-document" && method === "GET") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
+    const id=url.searchParams.get("id")||"";
+    const params=[id];let scope="";
+    if(!isAdmin(user)){params.push(user.department_id);scope="and m.department_id=$2";}
+    const {rows}=await client.query(`select md.id,md.file_name,md.storage_path,m.department_id from meeting_documents md join meetings m on m.id=md.meeting_id where md.id=$1 ${scope}`,params);
+    const doc=rows[0];if(!doc)return json({error:"Document not found or permission denied"},404);
+    const store=getStore({name:"omas-meeting-documents",consistency:"strong"});
+    const bytes=await store.get(doc.storage_path,{type:"arrayBuffer"});
+    if(!bytes)return json({error:"Stored PDF file was not found"},404);
+    const safeName=String(doc.file_name||"meeting.pdf").replace(/[^a-zA-Z0-9._-]/g,"_").slice(0,120)||"meeting.pdf";
+    return new Response(bytes,{status:200,headers:{"content-type":"application/pdf","content-length":String(bytes.byteLength),"content-disposition":`attachment; filename="${safeName}"`,"cache-control":"private, no-store","x-content-type-options":"nosniff"}});
+  }
+
   if (action === "meetings" && method === "GET") {
     if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
     const params=[];let where="";if(!isAdmin(user)){params.push(user.department_id);where="where m.department_id=$1";}
