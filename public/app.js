@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-let me=null, departments=[], users=[], tasks=[];
+let me=null, departments=[], users=[], tasks=[], contacts=[];
 async function api(path, options={}) {
   const res=await fetch(`/api/${path}`,{credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},...options});
   const data=await res.json().catch(()=>({}));
@@ -9,17 +9,17 @@ async function api(path, options={}) {
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const admin=()=>me&&["super_admin","admin"].includes(me.role);
 function showPage(name){
-  ["dashboard","tasks","followups","departments","users","reports","notifications"].forEach(p=>$(p+"Page").classList.toggle("hidden",p!==name));
+  ["dashboard","tasks","followups","contacts","departments","users","reports","notifications"].forEach(p=>$(p+"Page").classList.toggle("hidden",p!==name));
   $("pageTitle").textContent=name[0].toUpperCase()+name.slice(1);
   document.querySelectorAll("nav [data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===name));
-  const fn={dashboard:loadTasks,tasks:loadTasks,followups:loadFollowups,departments:loadDepartments,users:loadUsers,reports:loadReports,notifications:loadNotifications}[name];
+  const fn={dashboard:loadTasks,tasks:loadTasks,followups:loadFollowups,departments:loadDepartments,contacts:loadContacts,users:loadUsers,reports:loadReports,notifications:loadNotifications}[name];
   fn?.();
 }
 document.querySelectorAll("nav [data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 $("loginBtn").onclick=login; $("logoutBtn").onclick=logout;
 $("newTaskBtn").onclick=()=>taskModal();
 $("closeModal").onclick=()=>$("modal").classList.add("hidden");
-$("addDeptBtn").onclick=departmentModal; $("addUserBtn").onclick=userModal;
+$("addDeptBtn").onclick=departmentModal; $("addUserBtn").onclick=userModal; $("addContactBtn").onclick=()=>contactModal();
 async function login(){
   $("loginMsg").textContent="Signing in…";
   try{await api("login",{method:"POST",body:JSON.stringify({email:$("email").value,password:$("password").value})});await start();}
@@ -31,7 +31,7 @@ async function start(){
   $("login").classList.add("hidden");$("app").classList.remove("hidden");
   $("userLabel").textContent=`${me.full_name_en} · ${me.role}`;
   if(!admin()){ $("addDeptBtn").classList.add("hidden");$("addUserBtn").classList.add("hidden"); }
-  await Promise.all([loadDepartments(),loadUsers().catch(()=>{}),loadTasks()]);
+  await Promise.all([loadDepartments(),loadUsers().catch(()=>{}),loadTasks(),loadContacts().catch(()=>{})]);
 }
 async function loadDepartments(){
   const r=await api("departments");departments=r.departments||[];
@@ -40,6 +40,47 @@ async function loadDepartments(){
 async function loadUsers(){
   try{const r=await api("users");users=r.users||[];}catch{users=[];}
   $("userRows").innerHTML=users.map(u=>`<tr><td>${esc(u.employee_code)}</td><td>${esc(u.full_name_en)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${esc(departments.find(d=>d.id===u.department_id)?.name_en||"—")}</td></tr>`).join("")||`<tr><td colspan="5">No users / Access restricted</td></tr>`;
+}
+async function loadContacts(){
+  const r=await api("contacts");contacts=r.contacts||[];
+  renderContacts();
+}
+function renderContacts(){
+  const q=($("contactSearch").value||"").trim().toLowerCase();
+  const list=contacts.filter(c=>[c.full_name,c.designation,c.department_name,c.phone,c.whatsapp_number,c.email,c.location]
+    .some(v=>String(v||"").toLowerCase().includes(q)));
+  $("contactRows").innerHTML=list.map(c=>`<tr>
+    <td>${esc(c.full_name)}</td><td>${esc(c.designation||"—")}</td><td>${esc(c.department_name||"—")}</td>
+    <td>${esc(c.phone||"—")}</td><td>${esc(c.whatsapp_number||"—")}</td><td>${esc(c.email||"—")}</td>
+    <td><span class="pill">${c.is_active?"Active / فعال":"Inactive / غیر فعال"}</span></td>
+    <td><button class="btn light" data-contact-edit="${esc(c.id)}">Edit / ترمیم</button></td></tr>`).join("")||
+    `<tr><td colspan="8">No contacts found / کوئی رابطہ موجود نہیں۔</td></tr>`;
+  document.querySelectorAll("[data-contact-edit]").forEach(b=>b.onclick=()=>contactModal(b.dataset.contactEdit));
+}
+function contactModal(id=null){
+  const c=id?contacts.find(x=>x.id===id):null;
+  const deptOpts=departments.map(d=>`<option value="${esc(d.id)}" ${c?.department_id===d.id?"selected":""}>${esc(d.name_en)} ${esc(d.name_ur||"")}</option>`).join("");
+  const userOpts=users.map(u=>`<option value="${esc(u.id)}" ${c?.linked_user_id===u.id?"selected":""}>${esc(u.full_name_en)}</option>`).join("");
+  openModal(c?"Edit Contact / رابطہ ترمیم کریں":"Add Contact / نیا رابطہ",`
+   <div class="grid">
+    <div class="field full"><label>Name / نام *</label><input id="cName" required value="${esc(c?.full_name||"")}"></div>
+    <div class="field"><label>Designation / عہدہ</label><input id="cDesignation" value="${esc(c?.designation||"")}"></div>
+    <div class="field"><label>Department / شعبہ</label><select id="cDepartment"><option value="">— Select —</option>${deptOpts}</select></div>
+    <div class="field"><label>Phone / فون</label><input id="cPhone" value="${esc(c?.phone||"")}" inputmode="tel"></div>
+    <div class="field"><label>WhatsApp نمبر</label><input id="cWhatsapp" value="${esc(c?.whatsapp_number||"")}" inputmode="tel"></div>
+    <div class="field"><label>Email</label><input id="cEmail" type="email" value="${esc(c?.email||"")}"></div>
+    <div class="field"><label>Location / مقام</label><input id="cLocation" value="${esc(c?.location||"")}"></div>
+    <div class="field"><label>Linked OMAS User / منسلک صارف</label><select id="cLinked"><option value="">No login account</option>${userOpts}</select></div>
+    <div class="field full"><label>Note / نوٹ</label><textarea id="cNotes" rows="3">${esc(c?.notes||"")}</textarea></div>
+    <div class="field full"><label><input id="cActive" type="checkbox" ${c?.is_active===false?"":"checked"} style="width:auto"> Active / فعال</label></div>
+   </div><br><button class="btn" id="modalSubmit">Save Contact / محفوظ کریں</button>`,
+   async()=>{try{
+    const payload={id:c?.id,full_name:$("cName").value,designation:$("cDesignation").value,department_id:$("cDepartment").value||null,
+      phone:$("cPhone").value,whatsapp_number:$("cWhatsapp").value,email:$("cEmail").value,location:$("cLocation").value,
+      linked_user_id:$("cLinked").value||null,notes:$("cNotes").value,is_active:$("cActive").checked};
+    await api(c?"contact":"contacts",{method:c?"PATCH":"POST",body:JSON.stringify(payload)});
+    $("modal").classList.add("hidden");await loadContacts();
+   }catch(e){$("modalMsg").textContent=e.message;}});
 }
 async function loadTasks(){
   try{
