@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-let me=null, departments=[], users=[], tasks=[], contacts=[], meetings=[], meetingActions=[];
+let me=null, departments=[], users=[], tasks=[], contacts=[], meetings=[], meetingActions=[], meetingDocuments=[];
 async function api(path, options={}) {
   const res=await fetch(`/api/${path}`,{credentials:"same-origin",headers:{"content-type":"application/json",...(options.headers||{})},...options});
   const data=await res.json().catch(()=>({}));
@@ -128,11 +128,13 @@ function updateTask(id){
 }
 
 async function loadMeetings(){
- const [m,a]=await Promise.all([api("meetings"),api("meeting-actions")]);meetings=m.meetings||[];meetingActions=a.actions||[];renderMeetings();
+ const [m,a,d]=await Promise.all([api("meetings"),api("meeting-actions"),api("meeting-documents")]);meetings=m.meetings||[];meetingActions=a.actions||[];meetingDocuments=d.documents||[];renderMeetings();
 }
 function renderMeetings(){
- $("meetingRows").innerHTML=meetings.map(m=>`<tr><td>${esc(m.title)}</td><td>${esc(m.meeting_date?new Date(m.meeting_date).toLocaleString():"—")}</td><td>${esc(m.department_name||"—")}</td><td>${esc(m.status)}</td><td><button class="btn light" data-meeting-action="${esc(m.id)}">Add decision / فیصلہ درج کریں</button></td></tr>`).join("")||`<tr><td colspan="5">No meetings yet.</td></tr>`;
+ $("meetingRows").innerHTML=meetings.map(m=>`<tr><td>${esc(m.title)}</td><td>${esc(m.meeting_date?new Date(m.meeting_date).toLocaleString():"—")}</td><td>${esc(m.department_name||"—")}</td><td>${esc(m.status)}</td><td><button class="btn light" data-meeting-upload="${esc(m.id)}">Upload PDF</button> <button class="btn light" data-meeting-action="${esc(m.id)}">Add decision / فیصلہ درج کریں</button></td></tr>`).join("")||`<tr><td colspan="5">No meetings yet.</td></tr>`;
  document.querySelectorAll("[data-meeting-action]").forEach(b=>b.onclick=()=>meetingActionModal(b.dataset.meetingAction));
+ document.querySelectorAll("[data-meeting-upload]").forEach(b=>b.onclick=()=>meetingUploadModal(b.dataset.meetingUpload));
+ $("meetingDocumentRows").innerHTML=meetingDocuments.map(d=>`<tr><td>${esc(d.meeting_title)}</td><td>${esc(d.file_name)}</td><td>${(Number(d.file_size_bytes||0)/1024/1024).toFixed(2)} MB</td><td>${esc(d.processing_status)}</td><td><a href="/api/meeting-document?id=${encodeURIComponent(d.id)}" target="_blank" rel="noopener">Download PDF</a></td></tr>`).join("")||`<tr><td colspan="5">No PDFs uploaded yet.</td></tr>`;
  $("meetingActionRows").innerHTML=meetingActions.map(a=>`<tr><td>${esc(a.meeting_title)}</td><td>${esc(a.task_title)}</td><td>${esc(a.responsible_name||"—")}</td><td>${esc(a.contact_name||"—")}</td><td>${esc(a.deadline||"—")}</td><td>${esc(a.review_status)}</td><td>${a.review_status==="pending"&&(admin()||["department_head","supervisor"].includes(me.role))?`<button class="btn light" data-action-approve="${esc(a.id)}">Approve & create task</button> <button class="btn danger" data-action-reject="${esc(a.id)}">Reject</button>`:"—"}</td></tr>`).join("")||`<tr><td colspan="7">No decisions awaiting review.</td></tr>`;
  document.querySelectorAll("[data-action-approve]").forEach(b=>b.onclick=()=>reviewMeetingAction(b.dataset.actionApprove,"approved"));
  document.querySelectorAll("[data-action-reject]").forEach(b=>b.onclick=()=>reviewMeetingAction(b.dataset.actionReject,"rejected"));
@@ -142,6 +144,12 @@ function meetingModal(){
  openModal("New Meeting / نئی میٹنگ",`<div class="grid"><div class="field full"><label>Meeting title / عنوان *</label><input id="mTitle"></div><div class="field"><label>Date & time / تاریخ</label><input id="mDate" type="datetime-local"></div><div class="field"><label>Department / شعبہ</label><select id="mDept"><option value="">Select department</option>${opts}</select></div><div class="field full"><label>Venue / مقام</label><input id="mVenue"></div><div class="field full"><label>Minutes / کارروائی یا خلاصہ</label><textarea id="mMinutes" rows="5"></textarea></div></div><p class="notice">فی الحال میٹنگ کا متن دستی طور پر درج کریں۔ PDF اپلوڈ اور OCR محفوظ فائل اسٹوریج منتخب کرنے کے بعد اگلے مرحلے میں شامل ہوں گے۔</p><br><button class="btn" id="modalSubmit">Save Meeting</button>`,
  async()=>{try{await api("meetings",{method:"POST",body:JSON.stringify({title:$("mTitle").value,meeting_date:$("mDate").value?new Date($("mDate").value).toISOString():null,department_id:$("mDept").value||null,venue:$("mVenue").value,minutes:$("mMinutes").value})});$("modal").classList.add("hidden");await loadMeetings();}catch(e){$("modalMsg").textContent=e.message;}});
 }
+
+function meetingUploadModal(meetingId){
+ openModal("Upload Meeting PDF / میٹنگ کی PDF",`<div class="field"><label>Select PDF (maximum 4 MB)</label><input id="meetingPdf" type="file" accept="application/pdf,.pdf"></div><p class="notice">PDF نجی Netlify Blobs اسٹوریج میں محفوظ ہوگی۔ فی الحال PDF سے متن خودکار طور پر نہیں نکالا جائے گا۔</p><br><button class="btn" id="modalSubmit">Upload PDF</button>`,
+ async()=>{const file=$("meetingPdf").files[0];if(!file){$("modalMsg").textContent="Please select a PDF.";return;}if(file.size>4*1024*1024){$("modalMsg").textContent="PDF must be smaller than 4 MB.";return;}const fd=new FormData();fd.append("meeting_id",meetingId);fd.append("file",file);$("modalMsg").textContent="Uploading…";try{const res=await fetch("/api/meeting-document-upload",{method:"POST",credentials:"same-origin",body:fd});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error||`Upload failed (${res.status})`);$("modal").classList.add("hidden");await loadMeetings();}catch(e){$("modalMsg").textContent=e.message;}});
+}
+
 function meetingActionModal(meetingId){
  const opts=contacts.filter(c=>c.is_active).map(c=>`<option value="${esc(c.id)}">${esc(c.full_name)} — ${esc(c.designation||"")}</option>`).join("");
  openModal("Meeting Decision / فیصلہ یا ذمہ داری",`<div class="grid"><div class="field full"><label>Decision / کام کی تفصیل *</label><textarea id="maTitle" rows="3"></textarea></div><div class="field"><label>Responsible person / ذمہ دار فرد</label><input id="maResponsible"></div><div class="field"><label>Contact Directory match / رابطہ منتخب کریں</label><select id="maContact"><option value="">Not linked</option>${opts}</select></div><div class="field"><label>Deadline / آخری تاریخ</label><input id="maDeadline" type="date"></div></div><p class="notice">یہ فیصلہ پہلے Pending رہے گا۔ منظوری کے بعد ہی ٹاسک بنایا جائے گا۔</p><br><button class="btn" id="modalSubmit">Save for review</button>`,
