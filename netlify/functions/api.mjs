@@ -220,6 +220,7 @@ async function handler(req) {
     if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
     const b=await body(req),departmentId=b.department_id||user.department_id;
     if(!String(b.title||"").trim())return json({error:"Meeting title is required"},400);
+    if(!departmentId)return json({error:"Please select a department for this meeting"},400);
     if(!isAdmin(user)&&departmentId!==user.department_id)return json({error:"You can create meetings only in your department"},403);
     const {rows}=await client.query("insert into meetings(title,meeting_date,venue,department_id,minutes,created_by) values($1,$2,$3,$4,$5,$6) returning *",[b.title.trim(),b.meeting_date||null,b.venue||null,departmentId||null,b.minutes||null,user.id]);
     await audit(user,"create","meetings",rows[0].id);return json({meeting:rows[0]},201);
