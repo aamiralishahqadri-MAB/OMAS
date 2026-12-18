@@ -123,6 +123,48 @@ async function handler(req) {
     return json({user:r.rows[0]},201);
   }
 
+  // Contact Directory: independent contacts, including people without OMAS login accounts.
+  if (action === "contacts" && method === "GET") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role))
+      return json({error:"Permission denied"},403);
+    const params=[]; let where="";
+    if (!isAdmin(user)) { params.push(user.department_id); where="where c.department_id=$1"; }
+    const {rows}=await client.query(
+      `select c.id,c.full_name,c.designation,c.department_id,c.phone,c.whatsapp_number,c.email,c.location,c.notes,
+       c.linked_user_id,c.is_active,c.created_at,d.name_en as department_name,
+       u.full_name_en as linked_user_name
+       from contact_directory c
+       left join departments d on d.id=c.department_id
+       left join users u on u.id=c.linked_user_id
+       ${where} order by c.full_name limit 500`,params);
+    return json({contacts:rows});
+  }
+  if (action === "contacts" && method === "POST") {
+    if (!isAdmin(user)) return json({error:"Admin permission required"},403);
+    const b=await body(req);
+    if (!String(b.full_name||"").trim()) return json({error:"Contact name is required"},400);
+    const r=await client.query(
+      `insert into contact_directory(full_name,designation,department_id,phone,whatsapp_number,email,location,notes,linked_user_id,is_active,created_by)
+       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *`,
+      [b.full_name.trim(),b.designation||null,b.department_id||null,b.phone||null,b.whatsapp_number||null,
+       b.email||null,b.location||null,b.notes||null,b.linked_user_id||null,b.is_active!==false,user.id]);
+    await audit(user,"create","contact_directory",r.rows[0].id);
+    return json({contact:r.rows[0]},201);
+  }
+  if (action === "contact" && method === "PATCH") {
+    if (!isAdmin(user)) return json({error:"Admin permission required"},403);
+    const b=await body(req);
+    if (!b.id || !String(b.full_name||"").trim()) return json({error:"Contact id and name are required"},400);
+    const r=await client.query(
+      `update contact_directory set full_name=$1,designation=$2,department_id=$3,phone=$4,whatsapp_number=$5,
+       email=$6,location=$7,notes=$8,linked_user_id=$9,is_active=$10 where id=$11 returning *`,
+      [b.full_name.trim(),b.designation||null,b.department_id||null,b.phone||null,b.whatsapp_number||null,
+       b.email||null,b.location||null,b.notes||null,b.linked_user_id||null,b.is_active!==false,b.id]);
+    if (!r.rows[0]) return json({error:"Contact not found"},404);
+    await audit(user,"update","contact_directory",b.id,{is_active:r.rows[0].is_active});
+    return json({contact:r.rows[0]});
+  }
+
   if (action === "tasks" && method === "GET") {
     const params=[]; let where="";
     if (!isAdmin(user)) {
