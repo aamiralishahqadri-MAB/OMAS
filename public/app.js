@@ -55,7 +55,7 @@ function renderContacts(){
     <td>${esc(c.full_name)}</td><td>${esc(c.designation||"—")}</td><td>${esc(c.department_name||"—")}</td>
     <td>${esc(c.phone||"—")}</td><td>${esc(c.whatsapp_number||"—")}</td><td>${esc(c.email||"—")}</td>
     <td><span class="pill">${c.is_active?"Active / فعال":"Inactive / غیر فعال"}</span></td>
-    <td><button class="btn light" data-contact-edit="${esc(c.id)}">Edit / ترمیم</button></td></tr>`).join("")||
+    <td>${admin()?`<button class="btn light" data-contact-edit="${esc(c.id)}">Edit / ترمیم</button>`:"—"}</td></tr>`).join("")||
     `<tr><td colspan="8">No contacts found / کوئی رابطہ موجود نہیں۔</td></tr>`;
   document.querySelectorAll("[data-contact-edit]").forEach(b=>b.onclick=()=>contactModal(b.dataset.contactEdit));
 }
