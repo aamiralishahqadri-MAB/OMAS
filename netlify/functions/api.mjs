@@ -165,6 +165,49 @@ async function handler(req) {
     return json({contact:r.rows[0]});
   }
 
+
+  // Meeting register and reviewed action items. PDF/OCR waits for a configured file store.
+  if (action === "meetings" && method === "GET") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
+    const params=[];let where="";if(!isAdmin(user)){params.push(user.department_id);where="where m.department_id=$1";}
+    const {rows}=await client.query(`select m.*,d.name_en as department_name from meetings m left join departments d on d.id=m.department_id ${where} order by m.meeting_date desc nulls last,m.created_at desc limit 200`,params);
+    return json({meetings:rows});
+  }
+  if (action === "meetings" && method === "POST") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
+    const b=await body(req),departmentId=b.department_id||user.department_id;
+    if(!String(b.title||"").trim())return json({error:"Meeting title is required"},400);
+    if(!isAdmin(user)&&departmentId!==user.department_id)return json({error:"You can create meetings only in your department"},403);
+    const {rows}=await client.query("insert into meetings(title,meeting_date,venue,department_id,minutes,created_by) values($1,$2,$3,$4,$5,$6) returning *",[b.title.trim(),b.meeting_date||null,b.venue||null,departmentId||null,b.minutes||null,user.id]);
+    await audit(user,"create","meetings",rows[0].id);return json({meeting:rows[0]},201);
+  }
+  if (action === "meeting-actions" && method === "GET") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
+    const params=[];let where="";if(!isAdmin(user)){params.push(user.department_id);where="where m.department_id=$1";}
+    const {rows}=await client.query(`select a.*,m.title as meeting_title,c.full_name as contact_name from meeting_action_items a join meetings m on m.id=a.meeting_id left join contact_directory c on c.id=a.contact_id ${where} order by a.created_at desc limit 300`,params);
+    return json({actions:rows});
+  }
+  if (action === "meeting-actions" && method === "POST") {
+    if (!isAdmin(user) && !["department_head","supervisor"].includes(user.role)) return json({error:"Permission denied"},403);
+    const b=await body(req);const {rows:mr}=await client.query("select * from meetings where id=$1",[b.meeting_id]);const m=mr[0];
+    if(!m||(!isAdmin(user)&&m.department_id!==user.department_id))return json({error:"Meeting not found or permission denied"},404);
+    if(!String(b.task_title||"").trim())return json({error:"Decision/task description is required"},400);
+    if(b.contact_id){const {rows:cr}=await client.query("select id from contact_directory where id=$1 and (department_id=$2 or $3=true)",[b.contact_id,m.department_id,isAdmin(user)]);if(!cr[0])return json({error:"Selected contact is not available in this department"},400);}
+    const {rows}=await client.query("insert into meeting_action_items(meeting_id,task_title,responsible_name,contact_id,deadline,review_status) values($1,$2,$3,$4,$5,'pending') returning *",[m.id,b.task_title.trim(),b.responsible_name||null,b.contact_id||null,b.deadline||null]);
+    await audit(user,"create","meeting_action_items",rows[0].id);return json({action:rows[0]},201);
+  }
+  if (action === "meeting-action" && method === "PATCH") {
+    const b=await body(req);if(!["approved","rejected"].includes(b.status))return json({error:"Invalid review status"},400);
+    const {rows}=await client.query("select a.*,m.department_id from meeting_action_items a join meetings m on m.id=a.meeting_id where a.id=$1",[b.id]);const item=rows[0];
+    if(!item||(!isAdmin(user)&&(!["department_head","supervisor"].includes(user.role)||item.department_id!==user.department_id)))return json({error:"Decision not found or permission denied"},404);
+    if(item.review_status!=="pending")return json({error:"This decision has already been reviewed"},409);
+    if(b.status==="rejected"){await client.query("update meeting_action_items set review_status='rejected' where id=$1",[item.id]);await audit(user,"reject","meeting_action_items",item.id);return json({ok:true,review_status:"rejected"});}
+    const {rows:tr}=await client.query("insert into tasks(title_en,department_id,created_by,assigned_contact_id,deadline) values($1,$2,$3,$4,$5) returning *",[item.task_title,item.department_id,user.id,item.contact_id,item.deadline]);
+    const task=tr[0];await client.query("insert into task_updates(task_id,updated_by,status,progress,remarks) values($1,$2,'pending',0,'Created from approved meeting decision')",[task.id,user.id]);
+    await client.query("update meeting_action_items set review_status='converted',task_id=$1 where id=$2 and review_status='pending'",[task.id,item.id]);
+    await audit(user,"approve_and_convert","meeting_action_items",item.id,{task_id:task.id});return json({ok:true,review_status:"converted",task_id:task.id},201);
+  }
+
   if (action === "tasks" && method === "GET") {
     const params=[]; let where="";
     if (!isAdmin(user)) {
