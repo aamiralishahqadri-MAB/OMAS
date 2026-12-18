@@ -31,7 +31,8 @@ async function start(){
   const r=await api("me");me=r.user;
   $("login").classList.add("hidden");$("app").classList.remove("hidden");
   $("userLabel").textContent=`${me.full_name_en} · ${me.role}`;
-  if(!admin()){ $("addDeptBtn").classList.add("hidden");$("addUserBtn").classList.add("hidden"); }
+  if(!admin()){ $("addDeptBtn").classList.add("hidden");$("addUserBtn").classList.add("hidden");$("addContactBtn").classList.add("hidden"); }
+  if(!admin() && !["department_head","supervisor"].includes(me.role)) document.querySelector('nav [data-page="contacts"]').classList.add("hidden");
   await Promise.all([loadDepartments(),loadUsers().catch(()=>{}),loadTasks(),loadContacts().catch(()=>{})]);
 }
 async function loadDepartments(){
