@@ -37,6 +37,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
 <button class="active" data-page="dashboard">Dashboard / جائزہ</button>
 <button data-page="tasks">Tasks / کام</button>
 <button data-page="followups">Follow-ups / فالو اَپ</button>
+<button data-page="contacts">Contact Directory / رابطہ ڈائریکٹری</button>
 <button data-page="departments">Departments / شعبے</button>
 <button data-page="users">Users / افراد</button>
 <button data-page="reports">Performance / کارکردگی</button>
@@ -54,6 +55,11 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;p
  </section>
  <section id="tasksPage" class="hidden"><div class="panel"><h2>Tasks / تمام کام</h2><div class="tablewrap"><table><thead><tr><th>Code</th><th>Task</th><th>Assignee</th><th>Deadline</th><th>Progress</th><th>Status</th><th>Action</th></tr></thead><tbody id="taskRows"></tbody></table></div></div></section>
  <section id="followupsPage" class="hidden"><div class="panel"><h2>Follow-up Schedule / فالو اَپ شیڈول</h2><div class="tablewrap"><table><thead><tr><th>Task</th><th>Responsible</th><th>Follow-up</th><th>Outcome</th></tr></thead><tbody id="followupRows"></tbody></table></div></div></section>
+ <section id="contactsPage" class="hidden"><div class="panel">
+  <div class="top"><h2>Contact Directory / رابطہ ڈائریکٹری</h2><button class="btn" id="addContactBtn">+ Add Contact / نیا رابطہ</button></div>
+  <div class="field" style="max-width:420px;margin:14px 0"><label>Search contacts / رابطہ تلاش کریں</label><input id="contactSearch" placeholder="Name, designation, phone, WhatsApp, email..."></div>
+  <div class="tablewrap"><table><thead><tr><th>Name</th><th>Designation</th><th>Department</th><th>Phone</th><th>WhatsApp</th><th>Email</th><th>Status</th><th>Action</th></tr></thead><tbody id="contactRows"></tbody></table></div>
+ </div></section>
  <section id="departmentsPage" class="hidden"><div class="panel"><div class="top"><h2>Departments / شعبہ جات</h2><button class="btn light" id="addDeptBtn">Add Department</button></div><div id="departmentRows"></div></div></section>
  <section id="usersPage" class="hidden"><div class="panel"><div class="top"><h2>Users / اراکین</h2><button class="btn light" id="addUserBtn">Add User</button></div><div class="tablewrap"><table><thead><tr><th>Code</th><th>Name</th><th>Email</th><th>Role</th><th>Department</th></tr></thead><tbody id="userRows"></tbody></table></div></div></section>
  <section id="reportsPage" class="hidden"><div class="panel"><h2>Department Performance / شعبہ وار کارکردگی</h2><div class="tablewrap"><table><thead><tr><th>Department</th><th>Total</th><th>Completed</th><th>Overdue</th><th>Average Progress</th></tr></thead><tbody id="reportRows"></tbody></table></div></div></section>
