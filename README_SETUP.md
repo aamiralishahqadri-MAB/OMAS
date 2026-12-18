@@ -66,3 +66,11 @@ Netlify Database Free tier scheduled backup retention currently 3 days (on-sched
 - یہ MVP starter ہے، مکمل audited enterprise release نہیں۔ Approval decision UI، multi-level department tree inheritance، full CSV/PDF exports، file attachments، WhatsApp delivery، detailed daily/weekly/monthly scorecards، password reset, MFA, rate limiting اور full backup automation اگلے مرحلے میں شامل ہونے چاہئیں۔
 - Public launch سے پہلے security review، HTTPS، strong passwords، access tests اور backup restore test لازمی ہیں۔
 <!-- Netlify deployment refresh 2 -->
+
+
+## 8. Meeting PDFs (Netlify Blobs)
+- Meeting PDF uploads are stored in the site-wide Netlify Blobs store named `omas-meeting-documents`; metadata is recorded in the existing `meeting_documents` database table.
+- Only authenticated administrators, department heads and supervisors can list/upload/download meeting PDFs. The API checks the meeting's department before serving a file; do not expose Blob keys as public URLs.
+- Current upload limit is 4 MB per PDF because Netlify synchronous Functions have a 6 MB buffered request/response limit and binary payload encoding adds overhead. Larger files need a direct-to-object-storage upload design.
+- PDF text extraction/OCR is not yet enabled. Uploaded documents remain marked `pending` until the separate OCR/review workflow is implemented.
+- Keep sensitive documents access-restricted. Netlify Blobs does not provide application-level per-user permissions by itself; the authenticated API is the access gate.
