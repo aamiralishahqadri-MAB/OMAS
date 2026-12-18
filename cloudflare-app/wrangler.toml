@@ -1,0 +1,13 @@
+name = "omas-app"
+main = "src/index.js"
+compatibility_date = "2026-12-18"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "omas-db"
+database_id = "015ef05d-9a3a-4431-8a40-881f9060dde1"
