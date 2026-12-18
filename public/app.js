@@ -32,7 +32,7 @@ async function start(){
   $("login").classList.add("hidden");$("app").classList.remove("hidden");
   $("userLabel").textContent=`${me.full_name_en} · ${me.role}`;
   if(!admin()){ $("addDeptBtn").classList.add("hidden");$("addUserBtn").classList.add("hidden");$("addContactBtn").classList.add("hidden"); }
-  if(!admin() && !["department_head","supervisor"].includes(me.role)) document.querySelector('nav [data-page="contacts"]').classList.add("hidden");
+  if(!admin() && !["department_head","supervisor"].includes(me.role)){ document.querySelector('nav [data-page="contacts"]').classList.add("hidden"); document.querySelector('nav [data-page="meetings"]').classList.add("hidden"); $("addMeetingBtn").classList.add("hidden"); }
   await Promise.all([loadDepartments(),loadUsers().catch(()=>{}),loadTasks(),loadContacts().catch(()=>{}),loadMeetings().catch(()=>{})]);
 }
 async function loadDepartments(){
@@ -133,7 +133,7 @@ async function loadMeetings(){
 function renderMeetings(){
  $("meetingRows").innerHTML=meetings.map(m=>`<tr><td>${esc(m.title)}</td><td>${esc(m.meeting_date?new Date(m.meeting_date).toLocaleString():"—")}</td><td>${esc(m.department_name||"—")}</td><td>${esc(m.status)}</td><td><button class="btn light" data-meeting-action="${esc(m.id)}">Add decision / فیصلہ درج کریں</button></td></tr>`).join("")||`<tr><td colspan="5">No meetings yet.</td></tr>`;
  document.querySelectorAll("[data-meeting-action]").forEach(b=>b.onclick=()=>meetingActionModal(b.dataset.meetingAction));
- $("meetingActionRows").innerHTML=meetingActions.map(a=>`<tr><td>${esc(a.meeting_title)}</td><td>${esc(a.task_title)}</td><td>${esc(a.responsible_name||"—")}</td><td>${esc(a.contact_name||"—")}</td><td>${esc(a.deadline||"—")}</td><td>${esc(a.review_status)}</td><td>${a.review_status==="pending"&&admin()?`<button class="btn light" data-action-approve="${esc(a.id)}">Approve & create task</button> <button class="btn danger" data-action-reject="${esc(a.id)}">Reject</button>`:"—"}</td></tr>`).join("")||`<tr><td colspan="7">No decisions awaiting review.</td></tr>`;
+ $("meetingActionRows").innerHTML=meetingActions.map(a=>`<tr><td>${esc(a.meeting_title)}</td><td>${esc(a.task_title)}</td><td>${esc(a.responsible_name||"—")}</td><td>${esc(a.contact_name||"—")}</td><td>${esc(a.deadline||"—")}</td><td>${esc(a.review_status)}</td><td>${a.review_status==="pending"&&(admin()||["department_head","supervisor"].includes(me.role))?`<button class="btn light" data-action-approve="${esc(a.id)}">Approve & create task</button> <button class="btn danger" data-action-reject="${esc(a.id)}">Reject</button>`:"—"}</td></tr>`).join("")||`<tr><td colspan="7">No decisions awaiting review.</td></tr>`;
  document.querySelectorAll("[data-action-approve]").forEach(b=>b.onclick=()=>reviewMeetingAction(b.dataset.actionApprove,"approved"));
  document.querySelectorAll("[data-action-reject]").forEach(b=>b.onclick=()=>reviewMeetingAction(b.dataset.actionReject,"rejected"));
 }
